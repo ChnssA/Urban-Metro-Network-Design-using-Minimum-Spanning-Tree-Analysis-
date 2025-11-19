@@ -1,0 +1,129 @@
+i want to make this code some what better in such a way that :
+1. it can be able to take user input with graph(G) with vertices(names) edges(distance)
+2. output shall be given in multiple types like 1st output :full graph cyclic graph with vertices and edges
+						2nd output : acyclic graph with comparison of (a)prims strategy and (b)Kruskal's strategy 
+						3rd output : time complexity comparison of MST
+Washermanpet, High Court, 2.5
+High Court, Central, 1.0
+Central, AG-DMS, 4.5
+AG-DMS, Guindy, 3.5
+Guindy, Alandur, 2.0
+Alandur, Chennai Airport, 1.5
+St Thomas Mount, Koyambedu, 7.0
+Koyambedu, Nehru Park, 5.0
+Nehru Park, Central, 3.0
+
+
+The format is: Node1, Node2, Distance
+
+🚇 Metro Network Input Sets
+1. 🇮🇳 Delhi Metro (DMRC)
+This includes key segments of the Yellow (YEL), Blue (BLU), and Violet (VIO) Lines.
+
+Plaintext
+
+Samaypur Badli, Jahangirpuri, 1.8
+Jahangirpuri, Adarsh Nagar, 1.3
+Adarsh Nagar, Vishwavidyalaya, 2.8
+Vishwavidyalaya, Kashmere Gate, 4.0
+Kashmere Gate, New Delhi, 1.2
+New Delhi, Rajiv Chowk, 1.5
+Rajiv Chowk, Central Secretariat, 1.4
+Central Secretariat, AIIMS, 3.0
+Dwarka Sector 21, Janakpuri West, 6.0
+Janakpuri West, Kirti Nagar, 7.5
+Kirti Nagar, Rajiv Chowk, 5.5
+Rajiv Chowk, Mandi House, 1.5
+Mandi House, Indraprastha, 1.0
+Central Secretariat, Khan Market, 2.0
+Khan Market, Lajpat Nagar, 4.0
+Lajpat Nagar, Kalkaji Mandir, 3.5
+
+
+2. 🇮🇳 Kolkata Metro (KMRC)
+This covers the sequential flow of the operational Blue Line 1 (North-South).
+
+
+Dakshineswar, Baranagar, 1.5
+Baranagar, Noapara, 1.8
+Noapara, Dum Dum, 2.0
+Dum Dum, Shyambazar, 4.0
+Shyambazar, Shobhabazar, 1.5
+Shobhabazar, Girish Park, 1.0
+Girish Park, Central, 1.5
+Central, Chandni Chowk, 1.2
+Chandni Chowk, Esplanade, 1.0
+Esplanade, Park Street, 1.0
+Park Street, Maidan, 1.0
+Maidan, Tollygunge, 5.0
+Tollygunge, Kavi Subhash, 6.0
+
+3. 🇮🇳 Mumbai Metro (MMRDA)
+This focuses on the operational Line 1 (Blue) and a segment of Line 2A (Yellow).
+
+
+
+Versova, DN Nagar, 1.0
+DN Nagar, Andheri, 1.4
+Andheri, JB Nagar, 1.5
+JB Nagar, Marol Naka, 1.0
+Marol Naka, Ghatkopar, 3.0
+Dahisar East, Gundavali, 9.0
+Gundavali, Andheri, 1.0
+
+4. 🇮🇳 Chennai Metro (CMRL)
+This is a slightly expanded version of your sample for better coverage, including the Blue and Green Lines.
+
+
+Wimco Nagar, Washermanpet, 3.0
+Washermanpet, High Court, 2.5
+High Court, Central, 1.0
+Central, Government Estate, 1.5
+Government Estate, AG-DMS, 3.0
+AG-DMS, Little Mount, 3.0
+Little Mount, Guindy, 1.5
+Guindy, Alandur, 2.0
+Alandur, Chennai Airport, 1.5
+St Thomas Mount, Alandur, 1.0
+St Thomas Mount, Koyambedu, 7.0
+Koyambedu, Nehru Park, 5.0
+Nehru Park, Central, 3.0
+
+5. 🇮🇳 Bangalore Metro (Namma Metro)
+This is the same high-quality set you provided, with a slight simplification of the interchange name.
+
+Kengeri, Mysore Road, 6.5
+Mysore Road, Magadi Road, 3.0
+Magadi Road, Majestic, 2.5
+Majestic, MG Road, 4.0
+MG Road, Baiyappanahalli, 6.0
+Baiyappanahalli, Whitefield, 9.0
+Nagasandra, Yeshwanthpur, 4.0
+Yeshwanthpur, Mantri Square, 3.5
+Mantri Square, Majestic, 1.5
+Majestic, Jayanagar, 5.5
+Jayanagar, Silk Institute, 6.0
+
+
+6. 🇮🇳 Kochi Metro (KMRL)
+This covers the operational Phase 1 line from Aluva to SN Junction.
+
+
+Aluva, Pulinchodu, 1.5
+Pulinchodu, Ambattukavu, 1.5
+Ambattukavu, Muttom, 2.0
+Muttom, Kalamassery, 1.5
+Kalamassery, Cochin Univ, 1.5
+Cochin Univ, Edappally, 2.0
+Edappally, Changampuzha Park, 1.5
+Changampuzha Park, Palarivattom, 1.5
+Palarivattom, JLN Stadium, 1.5
+JLN Stadium, Lissie, 1.5
+Lissie, MG Road, 2.0
+MG Road, Maharaja's College, 1.0
+Maharaja's College, Ernakulam South, 1.5
+Ernakulam South, Kadavanthra, 1.0
+Kadavanthra, Vytilla, 1.5
+Vytilla, Thaikoodam, 1.0
+Thaikoodam, Petta, 1.5
+Petta, SN Junction, 1.5

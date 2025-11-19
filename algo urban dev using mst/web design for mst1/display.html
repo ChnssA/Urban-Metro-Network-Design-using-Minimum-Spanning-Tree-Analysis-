@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MST Network Optimizer</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- D3.js for visualization -->
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <style>
+        :root {
+            --color-red: #e74c3c;
+            --color-blue: #3498db;
+            --color-green: #2ecc71;
+            --color-purple: #9b59b6;
+            --color-dark: #2c3e50;
+        }
+        body { font-family: 'Inter', sans-serif; background-color: #f8f9fa; }
+        .node { stroke: #fff; stroke-width: 1.5px; cursor: pointer; }
+        .link { stroke-opacity: 0.6; }
+        .tooltip {
+            position: absolute;
+            text-align: center;
+            padding: 8px;
+            background: rgba(0, 0, 0, 0.85);
+            color: white;
+            border-radius: 4px;
+            pointer-events: none;
+            font-size: 12px;
+            max-width: 200px;
+        }
+        .mst-edge { stroke: var(--color-green); stroke-width: 3px; }
+        .full-edge { stroke: #bdc3c7; stroke-width: 1px; stroke-dasharray: 2,2; }
+        .log-line-kruskal { color: var(--color-purple); }
+        .log-line-prim { color: var(--color-blue); }
+    </style>
+</head>
+<body class="p-4 md:p-8">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#2c3e50',
+                        secondary: '#3498db',
+                    }
+                }
+            }
+        }
+    </script>
+
+    <!-- Main Container -->
+    <div class="max-w-7xl mx-auto bg-white shadow-xl rounded-xl p-6">
+        <h1 class="text-3xl font-extrabold text-primary mb-2">
+            Urban Metro Network Optimizer (MST)
+        </h1>
+        <p class="text-gray-600 mb-6 border-b pb-4">
+            A simulation of Kruskal's and Prim's algorithms for minimizing network infrastructure cost.
+        </p>
+
+        <!-- Control Panel -->
+        <div class="flex flex-col md:flex-row gap-4 mb-8">
+            <button id="load-demo-btn" 
+                    class="flex-1 bg-secondary hover:bg-blue-700 text-white font-bold py-3 px-6 rounded-lg transition duration-200 shadow-md">
+                Load Hyderabad Metro Demo Data
+            </button>
+            <div class="flex-1">
+                <input type="text" id="custom-input" placeholder="Node1, Node2, Cost (e.g., A, B, 1.5)"
+                       class="w-full border-2 border-gray-300 p-3 rounded-lg focus:ring-secondary focus:border-secondary transition duration-150">
+            </div>
+            <button id="add-edge-btn" 
+                    class="bg-gray-500 hover:bg-gray-600 text-white font-bold py-3 px-6 rounded-lg transition duration-200 shadow-md">
+                Add Edge
+            </button>
+            <button id="run-algo-btn" 
+                    class="bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-6 rounded-lg transition duration-200 shadow-md">
+                Run MST Algorithms
+            </button>
+        </div>
+
+        <!-- Current Graph Info -->
+        <div class="mb-6 p-4 bg-gray-50 rounded-lg border">
+            <h3 class="text-lg font-semibold text-primary">Current Graph Status</h3>
+            <p id="graph-status" class="text-sm text-gray-700">Vertices: 0, Edges: 0. Add data to start.</p>
+        </div>
+
+        <!-- Results and Visualization -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <!-- Algorithm Results -->
+            <div class="lg:col-span-1">
+                <h2 class="text-xl font-bold text-primary mb-3">Algorithm Output</h2>
+                <div id="results-panel" class="p-4 bg-gray-100 rounded-lg shadow-inner">
+                    <p class="text-lg font-semibold mb-2 text-primary">Kruskal's MST</p>
+                    <p id="kruskal-cost" class="text-3xl font-extrabold text-green-600 mb-4">Cost: N/A</p>
+                    <p class="text-sm">Time: <span id="kruskal-time" class="font-mono">N/A</span></p>
+                    <hr class="my-4">
+                    <p class="text-lg font-semibold mb-2 text-primary">Prim's MST</p>
+                    <p id="prim-cost" class="text-3xl font-extrabold text-green-600 mb-4">Cost: N/A</p>
+                    <p class="text-sm">Time: <span id="prim-time" class="font-mono">N/A</span></p>
+                </div>
+                
+                <h3 class="text-lg font-bold mt-6 mb-2 text-primary">Execution Log (First 10 Steps)</h3>
+                <div id="log-output" class="h-64 overflow-y-auto bg-gray-800 text-white text-xs p-3 rounded-lg font-mono">
+                    System ready. Load data to view execution steps.
+                </div>
+            </div>
+
+            <!-- Visualization Area -->
+            <div class="lg:col-span-2">
+                <h2 class="text-xl font-bold text-primary mb-3">Network Visualization (D3.js)</h2>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div class="p-3 border rounded-lg shadow-md bg-white">
+                        <h3 class="text-center font-semibold text-lg text-primary">1. Candidate Tunnels (Full Graph)</h3>
+                        <svg id="full-graph-svg" class="w-full h-96"></svg>
+                    </div>
+                    <div class="p-3 border rounded-lg shadow-md bg-white">
+                        <h3 class="text-center font-semibold text-lg text-green-600">2. Optimized Network (MST)</h3>
+                        <svg id="mst-graph-svg" class="w-full h-96"></svg>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- JavaScript Application Logic -->
+    <script>
+        
+        // --- DATA SETUP ---
+        const stations = {
+            "Miyapur": { pos: [17.4968, 78.3614], line: "Red" }, "JNTU": { pos: [17.4986, 78.3896], line: "Red" },
+            "KPHB": { pos: [17.4845, 78.4064], line: "Red" }, "Kukatpally": { pos: [17.4800, 78.4150], line: "Red" },
+            "Balanagar": { pos: [17.4700, 78.4250], line: "Red" }, "Moosapet": { pos: [17.4650, 78.4350], line: "Red" },
+            "Bharat Nagar": { pos: [17.4600, 78.4400], line: "Red" }, "Erragadda": { pos: [17.4500, 78.4450], line: "Red" },
+            "ESI Hospital": { pos: [17.4450, 78.4480], line: "Red" }, "SR Nagar": { pos: [17.4400, 78.4500], line: "Red" },
+            "Ameerpet": { pos: [17.4347, 78.4480], line: "Purple" }, // Interchange
+            "Punjagutta": { pos: [17.4260, 78.4520], line: "Red" }, "Irrum Manzil": { pos: [17.4200, 78.4550], line: "Red" },
+            "Khairatabad": { pos: [17.4120, 78.4580], line: "Red" }, "Lakdi-ka-pul": { pos: [17.4050, 78.4620], line: "Red" },
+            "Assembly": { pos: [17.4000, 78.4660], line: "Red" }, "Nampally": { pos: [17.3920, 78.4700], line: "Red" },
+            "Gandhi Bhavan": { pos: [17.3850, 78.4750], line: "Red" }, "Osmania Med": { pos: [17.3800, 78.4780], line: "Red" },
+            "MGBS": { pos: [17.3786, 78.4822], line: "Purple" }, // Interchange
+            "Malakpet": { pos: [17.3750, 78.4950], line: "Red" }, "New Market": { pos: [17.3720, 78.5050], line: "Red" },
+            "Musarambagh": { pos: [17.3700, 78.5150], line: "Red" }, "Dilsukhnagar": { pos: [17.3680, 78.5250], line: "Red" },
+            "Chaitanyapuri": { pos: [17.3600, 78.5350], line: "Red" }, "LB Nagar": { pos: [17.3457, 78.5522], line: "Red" },
+            "Nagole": { pos: [17.3750, 78.5700], line: "Blue" }, "Uppal": { pos: [17.3988, 78.5538], line: "Blue" },
+            "Stadium": { pos: [17.4050, 78.5480], line: "Blue" }, "Habsiguda": { pos: [17.4150, 78.5300], line: "Blue" },
+            "Tarnaka": { pos: [17.4250, 78.5250], line: "Blue" }, "Mettuguda": { pos: [17.4300, 78.5150], line: "Blue" },
+            "Secunderabad": { pos: [17.4337, 78.5016], line: "Blue" }, "Parade Grnd": { pos: [17.4400, 78.4980], line: "Purple" }, // Interchange
+            "Paradise": { pos: [17.4450, 78.4900], line: "Blue" }, "Rasoolpura": { pos: [17.4480, 78.4800], line: "Blue" },
+            "Begumpet": { pos: [17.4456, 78.4631], line: "Blue" }, "Madhura Ngr": { pos: [17.4320, 78.4380], line: "Blue" },
+            "Yousufguda": { pos: [17.4300, 78.4280], line: "Blue" }, "Jubilee Hills": { pos: [17.4325, 78.4071], line: "Blue" },
+            "Madhapur": { pos: [17.4350, 78.3900], line: "Blue" }, "Hitech City": { pos: [17.4460, 78.3762], line: "Blue" },
+            "Raidurg": { pos: [17.4419, 78.3754], line: "Blue" },
+            "Secbad West": { pos: [17.4350, 78.4990], line: "Green" }, "Gandhi Hosp": { pos: [17.4250, 78.5000], line: "Green" },
+            "Musheerabad": { pos: [17.4150, 78.4980], line: "Green" }, "RTC X Roads": { pos: [17.4100, 78.4950], line: "Green" },
+            "Chikkadpally": { pos: [17.4050, 78.4920], line: "Green" }, "Narayanguda": { pos: [17.3980, 78.4900], line: "Green" },
+            "Sultan Bazaar": { pos: [17.3900, 78.4880], line: "Green" },
+        };
+
+        const colorMap = { "Red": "#ff4d4d", "Blue": "#4d4dff", "Green": "#2ecc71", "Purple": "#9b59b6" };
+
+        // --- CORE APPLICATION STATE ---
+        class NetworkApp {
+            constructor() {
+                this.vertices = new Set();
+                this.edges = []; // { source, target, weight }
+                this.adj_list = {}; // { u: [{ v, w }, ...] }
+                this.node_colors = {};
+                this.log = document.getElementById('log-output');
+                this.statusElement = document.getElementById('graph-status');
+            }
+
+            reset() {
+                this.vertices.clear();
+                this.edges = [];
+                this.adj_list = {};
+                this.node_colors = {};
+                this.log.innerHTML = 'System ready. Load data to view execution steps.';
+                this.updateStatus();
+                document.getElementById('kruskal-cost').textContent = 'Cost: N/A';
+                document.getElementById('prim-cost').textContent = 'Cost: N/A';
+                document.getElementById('kruskal-time').textContent = 'N/A';
+                document.getElementById('prim-time').textContent = 'N/A';
+                
+                // Clear visualizations
+                d3.select("#full-graph-svg").selectAll("*").remove();
+                d3.select("#mst-graph-svg").selectAll("*").remove();
+            }
+
+            addVertex(name, line = 'Custom') {
+                this.vertices.add(name);
+                this.node_colors[name] = colorMap[line] || '#7f8c8d';
+                this.updateStatus();
+            }
+
+            addEdge(u, v, w) {
+                if (!this.vertices.has(u)) this.addVertex(u);
+                if (!this.vertices.has(v)) this.addVertex(v);
+
+                this.edges.push({ source: u, target: v, weight: w });
+
+                if (!this.adj_list[u]) this.adj_list[u] = [];
+                if (!this.adj_list[v]) this.adj_list[v] = [];
+
+                this.adj_list[u].push({ neighbor: v, weight: w });
+                this.adj_list[v].push({ neighbor: u, weight: w });
+                this.updateStatus();
+            }
+
+            updateStatus() {
+                this.statusElement.textContent = `Vertices: ${this.vertices.size}, Edges: ${this.edges.length}.`;
+            }
+
+            calculateDistance(coord1, coord2) {
+                // Approximate Euclidean distance (degrees to km)
+                const dx = (coord1[1] - coord2[1]) * 111; // Lon difference
+                const dy = (coord1[0] - coord2[0]) * 111; // Lat difference
+                return Math.sqrt(dx * dx + dy * dy);
+            }
+
+            loadDemoData() {
+                this.reset();
+                this.log.innerHTML = 'Loading Real-World Hyderabad Metro Data...';
+
+                // 1. Add Vertices
+                for (const [name, data] of Object.entries(stations)) {
+                    this.addVertex(name, data.line);
+                }
+
+                // 2. Create Edges
+                const stationNames = Object.keys(stations);
+                let edgeCount = 0;
+                const threshold = 3.5; // Max distance in km
+
+                for (let i = 0; i < stationNames.length; i++) {
+                    for (let j = i + 1; j < stationNames.length; j++) {
+                        const u = stationNames[i];
+                        const v = stationNames[j];
+
+                        const dist = this.calculateDistance(stations[u].pos, stations[v].pos);
+
+                        if (dist < threshold) {
+                            this.addEdge(u, v, dist);
+                            edgeCount++;
+                        }
+                    }
+                }
+                this.log.innerHTML += `\n> Found ${edgeCount} potential tunnel candidates (within ${threshold}km).`;
+                this.updateStatus();
+            }
+        }
+
+        // --- GRAPH ALGORITHMS (Translated from Python) ---
+
+        class GraphAlgorithms {
+            constructor() {
+                this.steps_log = [];
+            }
+
+            reset() {
+                this.steps_log = [];
+            }
+
+            // --- DISJOINT SET UNION (For Kruskal's) ---
+            createDSU(vertices) {
+                const parent = {};
+                for (const v of vertices) {
+                    parent[v] = v;
+                }
+                const find = (i) => {
+                    if (parent[i] === i) return i;
+                    parent[i] = find(parent[i]);
+                    return parent[i];
+                };
+                const union = (i, j) => {
+                    const root_i = find(i);
+                    const root_j = find(j);
+                    if (root_i !== root_j) {
+                        parent[root_i] = root_j;
+                        return true; // Union successful (no cycle)
+                    }
+                    return false; // Cycle detected
+                };
+                return { find, union };
+            }
+
+            kruskal(vertices, edges) {
+                this.reset();
+                const startTime = performance.now();
+
+                // Sort edges by weight
+                const sortedEdges = [...edges].sort((a, b) => a.weight - b.weight);
+
+                const { union } = this.createDSU(vertices);
+                const mstEdges = [];
+                let totalWeight = 0;
+
+                for (const edge of sortedEdges) {
+                    const u = edge.source;
+                    const v = edge.target;
+                    const w = edge.weight;
+
+                    if (union(u, v)) {
+                        mstEdges.push(edge);
+                        totalWeight += w;
+                        this.steps_log.push({ 
+                            type: 'kruskal', 
+                            text: `Kruskal picked edge: ${u} -- ${v} (Cost: ${w.toFixed(2)})` 
+                        });
+                    }
+                }
+
+                const execTime = performance.now() - startTime;
+                return { mstEdges, totalWeight, execTime };
+            }
+
+            // --- PRIM'S ALGORITHM (Using a basic array Min-Heap simulation) ---
+            prim(vertices, adjList) {
+                this.reset();
+                if (vertices.size === 0) return { mstEdges: [], totalWeight: 0, execTime: 0 };
+
+                const startTime = performance.now();
+                
+                const verticesArray = Array.from(vertices);
+                const startNode = verticesArray[0];
+                const visited = new Set();
+                
+                // Min-Heap: Stores [weight, current_node, from_node]
+                // We use an array and re-sort it, simulating a priority queue (less efficient, but simpler)
+                let minHeap = [[0, startNode, null]]; 
+                
+                const mstEdges = [];
+                let totalWeight = 0;
+                
+                while (minHeap.length > 0 && visited.size < vertices.size) {
+                    // Manual extraction of min (Min-Heap simulation)
+                    minHeap.sort((a, b) => a[0] - b[0]); 
+                    const [w, u, parent] = minHeap.shift(); 
+
+                    if (visited.has(u)) {
+                        continue;
+                    }
+
+                    visited.add(u);
+                    
+                    if (parent !== null) {
+                        const edge = { source: parent, target: u, weight: w };
+                        mstEdges.push(edge);
+                        totalWeight += w;
+                        this.steps_log.push({ 
+                            type: 'prim', 
+                            text: `Prim grew to node: ${u} from ${parent} (Cost: ${w.toFixed(2)})` 
+                        });
+                    }
+
+                    // Add neighbors to heap
+                    const neighbors = adjList[u] || [];
+                    for (const { neighbor, weight } of neighbors) {
+                        if (!visited.has(neighbor)) {
+                            // Check if this edge to neighbor is already in the heap with a higher weight
+                            // This step is omitted for simplicity of simulation, but the 'visited' check handles redundancy.
+                            minHeap.push([weight, neighbor, u]);
+                        }
+                    }
+                }
+
+                const execTime = performance.now() - startTime;
+                return { mstEdges, totalWeight, execTime };
+            }
+        }
+        
+        // --- D3.JS VISUALIZATION ---
+        
+        function visualizeGraph(nodes, links, mstEdges) {
+            
+            const width = 450;
+            const height = 384; // h-96 in Tailwind is 24rem * 16px/rem = 384px
+
+            // Clear existing SVGs
+            d3.select("#full-graph-svg").selectAll("*").remove();
+            d3.select("#mst-graph-svg").selectAll("*").remove();
+            
+            // Tooltip setup
+            const tooltip = d3.select("body").append("div")
+                .attr("class", "tooltip")
+                .style("opacity", 0);
+
+            // Create a map for quick node lookup by id
+            const nodeMap = new Map(nodes.map(d => [d.id, d]));
+            
+            // Prepare links with target/source objects
+            const fullLinks = links.map(d => ({
+                source: nodeMap.get(d.source),
+                target: nodeMap.get(d.target),
+                weight: d.weight
+            }));
+
+            // Prepare MST links
+            const mstLinks = mstEdges.map(d => ({
+                source: nodeMap.get(d.source),
+                target: nodeMap.get(d.target),
+                weight: d.weight
+            }));
+
+            // --- Force Simulation (Applied to both graphs) ---
+            const simulation = d3.forceSimulation(nodes)
+                .force("link", d3.forceLink(fullLinks).id(d => d.id).distance(100))
+                .force("charge", d3.forceManyBody().strength(-200))
+                .force("center", d3.forceCenter(width / 2, height / 2));
+
+            // --- Visualization 1: Full Graph ---
+            const svg1 = d3.select("#full-graph-svg")
+                .attr("viewBox", [0, 0, width, height]);
+
+            const link1 = svg1.append("g")
+                .attr("class", "links")
+                .selectAll("line")
+                .data(fullLinks)
+                .join("line")
+                .attr("class", "link full-edge");
+
+            const node1 = svg1.append("g")
+                .attr("class", "nodes")
+                .selectAll("circle")
+                .data(nodes)
+                .join("circle")
+                .attr("r", 5)
+                .attr("fill", d => d.color)
+                .attr("class", "node")
+                .call(drag(simulation));
+
+            // Labels (Text is tricky with D3, only adding for MST for clarity)
+            node1.on("mouseover", function(event, d) {
+                tooltip.style("opacity", 1)
+                    .html(`<strong>${d.id}</strong><br>Cost: N/A`)
+                    .style("left", (event.pageX + 10) + "px")
+                    .style("top", (event.pageY - 28) + "px");
+            }).on("mouseout", function() {
+                tooltip.style("opacity", 0);
+            });
+
+
+            // --- Visualization 2: MST Graph ---
+            const svg2 = d3.select("#mst-graph-svg")
+                .attr("viewBox", [0, 0, width, height]);
+
+            // Faint background links
+            svg2.append("g")
+                .attr("class", "links-bg")
+                .selectAll("line")
+                .data(fullLinks)
+                .join("line")
+                .attr("class", "link full-edge");
+
+            // MST links (Bold Green)
+            const link2 = svg2.append("g")
+                .attr("class", "mst-links")
+                .selectAll("line")
+                .data(mstLinks)
+                .join("line")
+                .attr("class", "link mst-edge")
+                .on("mouseover", function(event, d) {
+                    tooltip.style("opacity", 1)
+                        .html(`<strong>${d.source.id} - ${d.target.id}</strong><br>Cost: ${d.weight.toFixed(2)} km`)
+                        .style("left", (event.pageX + 10) + "px")
+                        .style("top", (event.pageY - 28) + "px");
+                }).on("mouseout", function() {
+                    tooltip.style("opacity", 0);
+                });
+
+
+            const node2 = svg2.append("g")
+                .attr("class", "nodes")
+                .selectAll("circle")
+                .data(nodes)
+                .join("circle")
+                .attr("r", 7)
+                .attr("fill", d => d.color)
+                .attr("class", "node")
+                .call(drag(simulation));
+                
+            node2.on("mouseover", function(event, d) {
+                tooltip.style("opacity", 1)
+                    .html(`<strong>${d.id}</strong><br>Line: ${stations[d.id]?.line || 'Custom'}`)
+                    .style("left", (event.pageX + 10) + "px")
+                    .style("top", (event.pageY - 28) + "px");
+            }).on("mouseout", function() {
+                tooltip.style("opacity", 0);
+            });
+
+            // Node Labels (Only for MST view)
+            const label2 = svg2.append("g")
+                .attr("class", "labels")
+                .selectAll("text")
+                .data(nodes)
+                .join("text")
+                .text(d => d.id)
+                .attr("font-size", 8)
+                .attr("pointer-events", "none")
+                .attr("x", 8)
+                .attr("y", 3);
+
+
+            // --- Ticker Function ---
+            simulation.on("tick", () => {
+                link1.attr("x1", d => d.source.x)
+                    .attr("y1", d => d.source.y)
+                    .attr("x2", d => d.target.x)
+                    .attr("y2", d => d.target.y);
+                link2.attr("x1", d => d.source.x)
+                    .attr("y1", d => d.source.y)
+                    .attr("x2", d => d.target.x)
+                    .attr("y2", d => d.target.y);
+
+                node1.attr("cx", d => d.x)
+                    .attr("cy", d => d.y);
+                node2.attr("cx", d => d.x)
+                    .attr("cy", d => d.y);
+                
+                label2.attr("transform", d => `translate(${d.x}, ${d.y})`);
+            });
+
+            // Function to handle dragging nodes
+            function drag(simulation) {
+                function dragstarted(event) {
+                    if (!event.active) simulation.alphaTarget(0.3).restart();
+                    event.subject.fx = event.subject.x;
+                    event.subject.fy = event.subject.y;
+                }
+                function dragged(event) {
+                    event.subject.fx = event.x;
+                    event.subject.fy = event.y;
+                }
+                function dragended(event) {
+                    if (!event.active) simulation.alphaTarget(0);
+                    event.subject.fx = null;
+                    event.subject.fy = null;
+                }
+                return d3.drag()
+                    .on("start", dragstarted)
+                    .on("drag", dragged)
+                    .on("end", dragended);
+            }
+        }
+
+        // --- MAIN EXECUTION ---
+        const app = new NetworkApp();
+        const algo = new GraphAlgorithms();
+
+        function runAlgorithms() {
+            if (app.vertices.size < 2) {
+                app.log.innerHTML = `<span style="color:red;">Error: Need at least two nodes and one edge to run MST.</span>`;
+                return;
+            }
+
+            // Run Kruskal
+            const kruskalResult = algo.kruskal(app.vertices, app.edges);
+            document.getElementById('kruskal-cost').textContent = `Cost: ${kruskalResult.totalWeight.toFixed(2)} km`;
+            document.getElementById('kruskal-time').textContent = `${kruskalResult.execTime.toFixed(2)} ms`;
+            
+            // Run Prim
+            const primResult = algo.prim(app.vertices, app.adj_list);
+            document.getElementById('prim-cost').textContent = `Cost: ${primResult.totalWeight.toFixed(2)} km`;
+            document.getElementById('prim-time').textContent = `${primResult.execTime.toFixed(2)} ms`;
+
+            // Display Log
+            app.log.innerHTML = '';
+            for(let i = 0; i < Math.min(10, algo.steps_log.length); i++) {
+                const step = algo.steps_log[i];
+                const className = step.type === 'kruskal' ? 'log-line-kruskal' : 'log-line-prim';
+                app.log.innerHTML += `<div class="${className}">${step.text}</div>`;
+            }
+            if (algo.steps_log.length > 10) {
+                app.log.innerHTML += `<div>... and ${algo.steps_log.length - 10} more steps hidden for brevity.</div>`;
+            }
+
+            // Prepare nodes for D3
+            const d3Nodes = Array.from(app.vertices).map(v => ({ 
+                id: v, 
+                color: app.node_colors[v] || '#7f8c8d' 
+            }));
+
+            // Visualize
+            visualizeGraph(d3Nodes, app.edges, kruskalResult.mstEdges);
+        }
+
+        function handleAddEdge() {
+            const inputElement = document.getElementById('custom-input');
+            const entry = inputElement.value.trim();
+            inputElement.value = ''; // Clear input
+
+            try {
+                const parts = entry.split(',').map(p => p.trim());
+                if (parts.length !== 3) {
+                    alert('Error: Please enter exactly 3 values separated by commas (Node1, Node2, Cost).');
+                    return;
+                }
+
+                const u = parts[0];
+                const v = parts[1];
+                const w = parseFloat(parts[2]);
+
+                if (isNaN(w) || w <= 0) {
+                    alert('Error: Cost must be a positive number.');
+                    return;
+                }
+                
+                app.addEdge(u, v, w);
+                app.log.innerHTML += `\n> Custom edge added: ${u} -- ${v} (Cost: ${w})`;
+
+            } catch (e) {
+                console.error(e);
+                alert('An unknown error occurred while adding the edge.');
+            }
+        }
+
+        // Event Listeners
+        document.getElementById('load-demo-btn').addEventListener('click', () => {
+            app.loadDemoData();
+            runAlgorithms();
+        });
+        document.getElementById('add-edge-btn').addEventListener('click', handleAddEdge);
+        document.getElementById('run-algo-btn').addEventListener('click', runAlgorithms);
+        
+        // Initial setup on load (optional but helpful)
+        app.loadDemoData();
+        runAlgorithms();
+
+    </script>
+</body>
+</html>

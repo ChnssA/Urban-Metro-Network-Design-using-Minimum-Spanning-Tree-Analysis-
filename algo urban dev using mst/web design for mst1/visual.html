@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Network Visualization with MST Navigation</title>
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- D3.js Library -->
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <style>
+        /* Custom styles for D3 elements */
+        .link {
+            stroke: #999;
+            stroke-opacity: 0.6;
+            stroke-width: 2px;
+        }
+        .link-mst {
+            stroke: #4CAF50; /* Highlight color for MST links */
+            stroke-opacity: 1;
+            stroke-width: 4px;
+        }
+        .node-circle {
+            stroke: #fff;
+            stroke-width: 1.5px;
+        }
+        .node-label {
+            pointer-events: none; /* Allows clicks to pass through to the circle */
+            font-size: 10px;
+            fill: #333;
+            text-anchor: middle;
+            dominant-baseline: central;
+        }
+    </style>
+</head>
+<body class="bg-gray-50 flex flex-col min-h-screen font-sans antialiased">
+
+    <div class="container mx-auto p-4 flex-grow">
+        <header class="text-center py-6">
+            <h1 class="text-3xl font-extrabold text-gray-800">Network Tunnel Optimization</h1>
+            <p class="text-gray-500 mt-1">Visualize Full Candidates vs. Optimized MST Network</p>
+        </header>
+
+        <!-- Navigation Controls -->
+        <div class="flex justify-center space-x-4 mb-6">
+            <button id="btn-full-graph" onclick="switchView('full')" class="px-6 py-2 rounded-lg font-medium shadow-md transition-all duration-300 bg-indigo-600 text-white hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-300">
+                1. Candidate Tunnels (Full Graph)
+            </button>
+            <button id="btn-mst" onclick="switchView('mst')" class="px-6 py-2 rounded-lg font-medium shadow-md transition-all duration-300 bg-gray-200 text-gray-700 hover:bg-gray-300 focus:outline-none focus:ring-4 focus:ring-gray-300">
+                2. Optimized Network (MST)
+            </button>
+        </div>
+
+        <!-- Visualization Container -->
+        <div id="graph-container" class="bg-white rounded-xl shadow-2xl p-2 border border-gray-200" style="height: 65vh;">
+            <svg id="network-svg" width="100%" height="100%"></svg>
+        </div>
+
+        <!-- Legend and Info -->
+        <div class="mt-4 p-4 bg-white rounded-xl shadow-lg border border-gray-100">
+            <h2 class="text-xl font-semibold mb-2 text-gray-800">Legend</h2>
+            <div class="flex space-x-6 text-sm text-gray-600">
+                <div class="flex items-center">
+                    <span class="w-4 h-1 mr-2 rounded-full" style="background-color: #999;"></span>
+                    <span>Full Candidate Link</span>
+                </div>
+                <div class="flex items-center">
+                    <span class="w-4 h-1 mr-2 rounded-full" style="background-color: #4CAF50;"></span>
+                    <span>MST (Optimized) Link</span>
+                </div>
+                <div class="flex items-center">
+                    <span class="w-3 h-3 rounded-full bg-indigo-500 mr-2 border border-white"></span>
+                    <span>Network Node (Tunnel Endpoint)</span>
+                </div>
+            </div>
+            <p id="info-text" class="mt-3 text-sm font-medium text-gray-700"></p>
+        </div>
+    </div>
+
+    <script>
+        // Use a default appId if not running in the Canvas environment
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+        // --- Mock Graph Data (representing candidate tunnels and endpoints) ---
+        const fullGraphData = {
+            nodes: [
+                { id: "Hub 1" }, { id: "Site A" }, { id: "Site B" }, { id: "Site C" }, 
+                { id: "Site D" }, { id: "Site E" }, { id: "Site F" }
+            ],
+            links: [
+                // Source, Target, Weight (e.g., cost, latency, distance)
+                { source: "Hub 1", target: "Site A", weight: 4 },
+                { source: "Hub 1", target: "Site B", weight: 8 },
+                { source: "Site A", target: "Site B", weight: 11 },
+                { source: "Site A", target: "Site C", weight: 9 },
+                { source: "Site B", target: "Site D", weight: 7 },
+                { source: "Site B", target: "Site E", weight: 4 },
+                { source: "Site C", target: "Site D", weight: 2 },
+                { source: "Site C", target: "Site F", weight: 6 },
+                { source: "Site D", target: "Site E", weight: 1 },
+                { source: "Site E", target: "Site F", weight: 2 }
+            ]
+        };
+
+        // --- MST Calculation using Kruskal's Algorithm (Disjoint Set Union helper) ---
+
+        /**
+         * A class to implement the Disjoint Set Union (DSU) structure.
+         * Used by Kruskal's algorithm to detect cycles and manage sets.
+         */
+        class DisjointSet {
+            constructor(nodes) {
+                this.parent = new Map();
+                nodes.forEach(node => this.parent.set(node.id, node.id));
+            }
+
+            // Find the representative (root) of the set containing element 'i'
+            find(i) {
+                if (this.parent.get(i) === i) {
+                    return i;
+                }
+                // Path compression optimization
+                const root = this.find(this.parent.get(i));
+                this.parent.set(i, root);
+                return root;
+            }
+
+            // Union by rank/size (simplified to just unite)
+            union(i, j) {
+                const rootI = this.find(i);
+                const rootJ = this.find(j);
+
+                if (rootI !== rootJ) {
+                    this.parent.set(rootI, rootJ);
+                    return true; // Union successful (no cycle formed)
+                }
+                return false; // Cycle detected
+            }
+        }
+
+        /**
+         * Calculates the Minimum Spanning Tree (MST) using Kruskal's algorithm.
+         * @param {Object} graphData - The full graph data (nodes and links).
+         * @returns {Array} - The links that form the MST.
+         */
+        function calculateMST(graphData) {
+            // 1. Sort all links by weight in ascending order
+            const sortedLinks = [...graphData.links].sort((a, b) => a.weight - b.weight);
+
+            // 2. Initialize Disjoint Set structure
+            const dsu = new DisjointSet(graphData.nodes);
+
+            const mstLinks = [];
+            let edgesCount = 0;
+            const V = graphData.nodes.length;
+
+            // 3. Iterate through sorted links and build the MST
+            for (const link of sortedLinks) {
+                // Kruskal's condition: If adding the edge doesn't create a cycle
+                if (dsu.union(link.source.id || link.source, link.target.id || link.target)) {
+                    // Add the link to the MST
+                    mstLinks.push(link);
+                    edgesCount++;
+                    
+                    // Optimization: MST has V-1 edges
+                    if (edgesCount === V - 1) break;
+                }
+            }
+            
+            return mstLinks;
+        }
+
+        // Pre-calculate the MST data once
+        const mstLinks = calculateMST(fullGraphData);
+        const mstData = {
+            nodes: fullGraphData.nodes,
+            links: mstLinks
+        };
+
+        // --- D3.js Visualization Setup ---
+
+        const svg = d3.select("#network-svg");
+        const width = document.getElementById('graph-container').clientWidth;
+        const height = document.getElementById('graph-container').clientHeight;
+        
+        let simulation;
+        let linkGroup, nodeGroup, labelGroup, weightLabelGroup;
+        
+        // Adjust for responsive resizing
+        window.addEventListener('resize', () => {
+            const newWidth = document.getElementById('graph-container').clientWidth;
+            const newHeight = document.getElementById('graph-container').clientHeight;
+            svg.attr("width", newWidth).attr("height", newHeight);
+            if (simulation) {
+                simulation.force("center").x(newWidth / 2).y(newHeight / 2);
+                simulation.alpha(0.3).restart(); // Restart simulation gently
+            }
+        });
+
+        // Initialize groups
+        linkGroup = svg.append("g").attr("class", "links");
+        weightLabelGroup = svg.append("g").attr("class", "weight-labels");
+        nodeGroup = svg.append("g").attr("class", "nodes");
+        labelGroup = svg.append("g").attr("class", "node-labels");
+
+
+        /**
+         * Core function to update the D3 visualization based on the provided data.
+         * @param {Object} data - The graph data (nodes and links) to draw.
+         * @param {string} mode - 'full' or 'mst'
+         */
+        function updateVisualization(data, mode) {
+            const isMST = mode === 'mst';
+
+            // --- 1. Link Data Join ---
+            let links = linkGroup.selectAll("line")
+                .data(data.links, d => d.source.id + "-" + d.target.id);
+
+            // Exit
+            links.exit().remove();
+
+            // Enter
+            links = links.enter().append("line")
+                .attr("class", "link")
+                .merge(links)
+                .attr("class", d => `link ${isMST ? 'link-mst' : 'link'}`)
+                .style("stroke", d => isMST ? "#4CAF50" : "#999")
+                .style("stroke-width", d => isMST ? "4px" : "2px");
+
+            // --- 2. Weight Label Data Join ---
+            let weightLabels = weightLabelGroup.selectAll("text")
+                .data(data.links, d => d.source.id + "-" + d.target.id);
+
+            // Exit
+            weightLabels.exit().remove();
+
+            // Enter
+            weightLabels = weightLabels.enter().append("text")
+                .attr("class", "text-xs font-semibold fill-gray-600")
+                .attr("dy", "-0.5em")
+                .merge(weightLabels)
+                .text(d => d.weight)
+                .style("fill", d => isMST ? "#1E88E5" : "#6B7280");
+            
+            // --- 3. Node Data Join ---
+            let nodes = nodeGroup.selectAll("circle")
+                .data(data.nodes, d => d.id);
+            
+            // Exit
+            nodes.exit().remove();
+
+            // Enter
+            nodes = nodes.enter().append("circle")
+                .attr("r", 6)
+                .attr("fill", "#4F46E5")
+                .attr("class", "node-circle shadow-md hover:fill-indigo-700 transition-all duration-150")
+                .call(drag(simulation))
+                .merge(nodes);
+
+            // --- 4. Node Label Data Join ---
+            let nodeLabels = labelGroup.selectAll("text")
+                .data(data.nodes, d => d.id);
+
+            // Exit
+            nodeLabels.exit().remove();
+
+            // Enter
+            nodeLabels = nodeLabels.enter().append("text")
+                .attr("class", "node-label font-medium")
+                .attr("dy", "1.5em")
+                .text(d => d.id)
+                .merge(nodeLabels);
+
+            // --- 5. Start/Update Simulation ---
+            if (simulation) {
+                simulation.stop(); // Stop previous simulation
+            }
+
+            simulation = d3.forceSimulation(data.nodes)
+                .force("link", d3.forceLink(data.links).id(d => d.id).distance(100))
+                .force("charge", d3.forceManyBody().strength(-300))
+                .force("center", d3.forceCenter(width / 2, height / 2));
+
+            // Tick function updates element positions
+            simulation.on("tick", () => {
+                links
+                    .attr("x1", d => d.source.x)
+                    .attr("y1", d => d.source.y)
+                    .attr("x2", d => d.target.x)
+                    .attr("y2", d => d.target.y);
+
+                nodes
+                    .attr("cx", d => d.x)
+                    .attr("cy", d => d.y);
+
+                nodeLabels
+                    .attr("x", d => d.x)
+                    .attr("y", d => d.y);
+                
+                // Position weight labels halfway along the link
+                weightLabels
+                    .attr("x", d => (d.source.x + d.target.x) / 2)
+                    .attr("y", d => (d.source.y + d.target.y) / 2);
+            });
+            
+            // Set the info text
+            const totalWeight = data.links.reduce((sum, link) => sum + link.weight, 0);
+            document.getElementById('info-text').innerHTML = `Currently viewing the <strong>${mode === 'full' ? 'Full Candidate Graph' : 'Optimized MST Network'}</strong>. Total combined weight/cost: <span class="text-indigo-600">${totalWeight}</span>.`;
+        }
+
+        /**
+         * Handles dragging functionality for the nodes.
+         */
+        function drag(simulation) {
+            function dragstarted(event) {
+                if (!event.active) simulation.alphaTarget(0.3).restart();
+                event.subject.fx = event.subject.x;
+                event.subject.fy = event.subject.y;
+            }
+
+            function dragged(event) {
+                event.subject.fx = event.x;
+                event.subject.fy = event.y;
+            }
+
+            function dragended(event) {
+                if (!event.active) simulation.alphaTarget(0);
+                event.subject.fx = null;
+                event.subject.fy = null;
+            }
+
+            return d3.drag()
+                .on("start", dragstarted)
+                .on("drag", dragged)
+                .on("end", dragended);
+        }
+
+        // --- Navigation Logic ---
+
+        let currentMode = 'full';
+
+        /**
+         * Switches the visualization view between 'full' and 'mst'.
+         * @param {string} mode - The view mode ('full' or 'mst').
+         */
+        function switchView(mode) {
+            currentMode = mode;
+            let dataToDisplay;
+            let activeBtn, inactiveBtn;
+            
+            if (mode === 'full') {
+                dataToDisplay = fullGraphData;
+                activeBtn = document.getElementById('btn-full-graph');
+                inactiveBtn = document.getElementById('btn-mst');
+            } else { // mode === 'mst'
+                dataToDisplay = mstData;
+                activeBtn = document.getElementById('btn-mst');
+                inactiveBtn = document.getElementById('btn-full-graph');
+            }
+
+            // Update button styles (Tailwind classes)
+            activeBtn.classList.remove('bg-gray-200', 'text-gray-700', 'hover:bg-gray-300');
+            activeBtn.classList.add('bg-indigo-600', 'text-white', 'hover:bg-indigo-700');
+            
+            inactiveBtn.classList.remove('bg-indigo-600', 'text-white', 'hover:bg-indigo-700');
+            inactiveBtn.classList.add('bg-gray-200', 'text-gray-700', 'hover:bg-gray-300');
+
+            updateVisualization(dataToDisplay, mode);
+        }
+
+        // Initialize the app on load, starting with the full graph view
+        window.onload = () => {
+             // Set initial dimensions for the SVG
+            const initialWidth = document.getElementById('graph-container').clientWidth;
+            const initialHeight = document.getElementById('graph-container').clientHeight;
+            svg.attr("width", initialWidth).attr("height", initialHeight);
+            
+            // Start with the full graph view
+            switchView('full');
+        };
+
+    </script>
+</body>
+</html>

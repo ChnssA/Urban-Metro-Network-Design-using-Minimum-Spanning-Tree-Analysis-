@@ -1,0 +1,688 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hyderabad Metro Network Optimization (D3 + MST)</title>
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- D3.js Library -->
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <style>
+        /* Custom styles for D3 elements */
+        .link {
+            stroke: #999;
+            stroke-opacity: 0.8;
+            stroke-width: 2px;
+            transition: stroke-width 0.15s, stroke 0.3s;
+        }
+        .link-mst {
+            stroke: #FBC02D !important; /* Optimized Link Highlight Color (Gold/Yellow) */
+            stroke-opacity: 1 !important;
+            stroke-width: 4px !important;
+        }
+        .node-circle {
+            /* stroke color is managed by D3 based on selection */
+            stroke-width: 1.5px;
+            transition: fill 0.15s, stroke 0.15s, stroke-width 0.15s;
+            cursor: pointer;
+        }
+        .node-label {
+            pointer-events: none;
+            font-size: 10px;
+            fill: #333;
+            text-anchor: middle;
+            dominant-baseline: central;
+        }
+        /* Style for the weight labels */
+        .weight-label {
+            pointer-events: none;
+            font-size: 9px;
+            fill: #6B7280;
+            text-anchor: middle;
+            background-color: rgba(255, 255, 255, 0.7);
+            padding: 2px;
+            border-radius: 3px;
+        }
+    </style>
+</head>
+<body class="bg-gray-50 flex flex-col min-h-screen font-sans antialiased">
+
+    <div class="container mx-auto p-4 flex-grow">
+        <header class="text-center py-6">
+            <h1 class="text-3xl font-extrabold text-gray-800">Hyderabad Metro Network Optimization (D3 + MST)</h1>
+            <p class="text-gray-500 mt-1">Visualize existing metro lines, conceptual tunnels, and the distance-optimized network.</p>
+        </header>
+
+        <!-- Control Panel: Views and Selections -->
+        <div class="flex flex-wrap justify-center space-x-4 mb-6">
+            <!-- View Buttons -->
+            <div class="flex space-x-4">
+                <button id="btn-full-graph" onclick="switchView('full')" class="px-6 py-2 rounded-lg font-medium shadow-md transition-all duration-300 bg-indigo-600 text-white hover:bg-indigo-700 focus:outline-none focus:ring-4 focus:ring-indigo-300">
+                    1. Network (Existing + Candidate)
+                </button>
+                <button id="btn-mst" onclick="switchView('mst')" class="px-6 py-2 rounded-lg font-medium shadow-md transition-all duration-300 bg-gray-200 text-gray-700 hover:bg-gray-300 focus:outline-none focus:ring-4 focus:ring-gray-300">
+                    2. Optimized Core (MST)
+                </button>
+            </div>
+
+            <!-- Selection Display -->
+            <div class="flex items-center space-x-4 ml-8 bg-gray-100 p-2 rounded-lg shadow-inner mt-4 sm:mt-0">
+                <div class="text-sm font-semibold text-gray-600">Source: <span id="selected-source" class="font-bold text-blue-600">None</span></div>
+                <div class="text-sm font-semibold text-gray-600">Target: <span id="selected-target" class="font-bold text-red-600">None</span></div>
+                <button onclick="clearSelection()" class="px-3 py-1 text-xs rounded-full bg-red-100 text-red-700 hover:bg-red-200 transition-colors">
+                    Clear Selection
+                </button>
+            </div>
+        </div>
+
+        <!-- Visualization Container -->
+        <div id="graph-container" class="bg-white rounded-xl shadow-2xl p-2 border border-gray-200" style="height: 65vh;">
+            <svg id="network-svg" width="100%" height="100%"></svg>
+        </div>
+
+        <!-- Legend and Info -->
+        <div class="mt-4 p-4 bg-white rounded-xl shadow-lg border border-gray-100">
+            <h2 class="text-xl font-semibold mb-2 text-gray-800">Legend & Analysis</h2>
+            <div class="flex flex-wrap gap-x-8 gap-y-2 text-sm text-gray-600">
+                <div class="flex items-center">
+                    <span class="w-4 h-1 mr-2 rounded-full" style="background-color: #D72A26;"></span>
+                    <span>Existing Red Line</span>
+                </div>
+                <div class="flex items-center">
+                    <span class="w-4 h-1 mr-2 rounded-full" style="background-color: #005EB8;"></span>
+                    <span>Existing Blue Line</span>
+                </div>
+                <div class="flex items-center">
+                    <span class="w-4 h-1 mr-2 rounded-full" style="background-color: #38A14A;"></span>
+                    <span>Existing Green Line</span>
+                </div>
+                <div class="flex items-center">
+                    <span class="w-4 h-1 mr-2 rounded-full" style="background-color: #6B7280;"></span>
+                    <span>New Candidate Tunnel (K-NN)</span>
+                </div>
+                <div class="flex items-center">
+                    <span class="w-4 h-1 mr-2 rounded-full" style="background-color: #FBC02D;"></span>
+                    <span>MST Link (Part of the distance-optimal network)</span>
+                </div>
+            </div>
+            <p id="info-text" class="mt-3 text-sm font-medium text-gray-700"></p>
+        </div>
+    </div>
+
+    <script>
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+        // --- Hyderabad Metro Station Data (Adjusted for Interchange Line) ---
+        const HYDERABAD_STATIONS = {
+            // RED LINE (Miyapur to LB Nagar)
+            "Miyapur": {"pos": [17.4968, 78.3614], "line": "Red"},
+            "JNTU": {"pos": [17.4986, 78.3896], "line": "Red"},
+            "KPHB": {"pos": [17.4845, 78.4064], "line": "Red"},
+            "Kukatpally": {"pos": [17.4800, 78.4150], "line": "Red"},
+            "Balanagar": {"pos": [17.4700, 78.4250], "line": "Red"},
+            "Moosapet": {"pos": [17.4650, 78.4350], "line": "Red"},
+            "Bharat Nagar": {"pos": [17.4600, 78.4400], "line": "Red"},
+            "Erragadda": {"pos": [17.4500, 78.4450], "line": "Red"},
+            "ESI Hospital": {"pos": [17.4450, 78.4480], "line": "Red"},
+            "SR Nagar": {"pos": [17.4400, 78.4500], "line": "Red"},
+            "Ameerpet": {"pos": [17.4347, 78.4480], "line": "Interchange"}, // Interchange R+B
+            "Punjagutta": {"pos": [17.4260, 78.4520], "line": "Red"},
+            "Irrum Manzil": {"pos": [17.4200, 78.4550], "line": "Red"},
+            "Khairatabad": {"pos": [17.4120, 78.4580], "line": "Red"},
+            "Lakdi-ka-pul": {"pos": [17.4050, 78.4620], "line": "Red"},
+            "Assembly": {"pos": [17.4000, 78.4660], "line": "Red"},
+            "Nampally": {"pos": [17.3920, 78.4700], "line": "Red"},
+            "Gandhi Bhavan": {"pos": [17.3850, 78.4750], "line": "Red"},
+            "Osmania Med": {"pos": [17.3800, 78.4780], "line": "Red"},
+            "MGBS": {"pos": [17.3786, 78.4822], "line": "Interchange"}, // Interchange R+G
+            "Malakpet": {"pos": [17.3750, 78.4950], "line": "Red"},
+            "New Market": {"pos": [17.3720, 78.5050], "line": "Red"},
+            "Musarambagh": {"pos": [17.3700, 78.5150], "line": "Red"},
+            "Dilsukhnagar": {"pos": [17.3680, 78.5250], "line": "Red"},
+            "Chaitanyapuri": {"pos": [17.3600, 78.5350], "line": "Red"},
+            "LB Nagar": {"pos": [17.3457, 78.5522], "line": "Red"},
+
+            // BLUE LINE (Raidurg to Nagole)
+            "Nagole": {"pos": [17.3750, 78.5700], "line": "Blue"},
+            "Uppal": {"pos": [17.3988, 78.5538], "line": "Blue"},
+            "Stadium": {"pos": [17.4050, 78.5480], "line": "Blue"},
+            "Habsiguda": {"pos": [17.4150, 78.5300], "line": "Blue"},
+            "Tarnaka": {"pos": [17.4250, 78.5250], "line": "Blue"},
+            "Mettuguda": {"pos": [17.4300, 78.5150], "line": "Blue"},
+            "Secunderabad": {"pos": [17.4337, 78.5016], "line": "Blue"},
+            "Parade Grnd": {"pos": [17.4400, 78.4980], "line": "Interchange"}, // Interchange B+G
+            "Paradise": {"pos": [17.4450, 78.4900], "line": "Blue"},
+            "Rasoolpura": {"pos": [17.4480, 78.4800], "line": "Blue"},
+            "Begumpet": {"pos": [17.4456, 78.4631], "line": "Blue"},
+            "Madhura Ngr": {"pos": [17.4320, 78.4380], "line": "Blue"},
+            "Yousufguda": {"pos": [17.4300, 78.4280], "line": "Blue"},
+            "Jubilee Hills": {"pos": [17.4325, 78.4071], "line": "Blue"},
+            "Madhapur": {"pos": [17.4350, 78.3900], "line": "Blue"},
+            "Hitech City": {"pos": [17.4460, 78.3762], "line": "Blue"},
+            "Raidurg": {"pos": [17.4419, 78.3754], "line": "Blue"},
+
+            // GREEN LINE (JBS to MGBS)
+            "Secbad West": {"pos": [17.4350, 78.4990], "line": "Green"},
+            "Gandhi Hosp": {"pos": [17.4250, 78.5000], "line": "Green"},
+            "Musheerabad": {"pos": [17.4150, 78.4980], "line": "Green"},
+            "RTC X Roads": {"pos": [17.4100, 78.4950], "line": "Green"},
+            "Chikkadpally": {"pos": [17.4050, 78.4920], "line": "Green"},
+            "Narayanguda": {"pos": [17.3980, 78.4900], "line": "Green"},
+            "Sultan Bazaar": {"pos": [17.3900, 78.4880], "line": "Green"},
+        };
+
+        const LINE_COLORS = {
+            "Red": "#D72A26",    // Darker Red
+            "Blue": "#005EB8",   // Darker Blue
+            "Green": "#38A14A",  // Darker Green
+            "Interchange": "#8E24AA", // Purple for nodes
+            "Candidate": "#6B7280" // Gray for new links
+        };
+        
+        // --- Existing Metro Links (Actual Lines) ---
+        const EXISTING_LINKS = [
+            // RED LINE (Miyapur to LB Nagar)
+            ["Miyapur", "JNTU"], ["JNTU", "KPHB"], ["KPHB", "Kukatpally"], ["Kukatpally", "Balanagar"], ["Balanagar", "Moosapet"],
+            ["Moosapet", "Bharat Nagar"], ["Bharat Nagar", "Erragadda"], ["Erragadda", "ESI Hospital"], ["ESI Hospital", "SR Nagar"], ["SR Nagar", "Ameerpet"],
+            ["Ameerpet", "Punjagutta"], ["Punjagutta", "Irrum Manzil"], ["Irrum Manzil", "Khairatabad"], ["Khairatabad", "Lakdi-ka-pul"], ["Lakdi-ka-pul", "Assembly"],
+            ["Assembly", "Nampally"], ["Nampally", "Gandhi Bhavan"], ["Gandhi Bhavan", "Osmania Med"], ["Osmania Med", "MGBS"], ["MGBS", "Malakpet"],
+            ["Malakpet", "New Market"], ["New Market", "Musarambagh"], ["Musarambagh", "Dilsukhnagar"], ["Dilsukhnagar", "Chaitanyapuri"], ["Chaitanyapuri", "LB Nagar"],
+            
+            // BLUE LINE (Raidurg to Nagole)
+            ["Raidurg", "Hitech City"], ["Hitech City", "Madhapur"], ["Madhapur", "Jubilee Hills"], ["Jubilee Hills", "Yousufguda"], ["Yousufguda", "Madhura Ngr"],
+            ["Madhura Ngr", "Ameerpet"], ["Ameerpet", "Begumpet"], ["Begumpet", "Rasoolpura"], ["Rasoolpura", "Paradise"], ["Paradise", "Parade Grnd"], 
+            ["Parade Grnd", "Secunderabad"], ["Secunderabad", "Mettuguda"], ["Mettuguda", "Tarnaka"], ["Tarnaka", "Habsiguda"], ["Habsiguda", "Stadium"], 
+            ["Stadium", "Uppal"], ["Uppal", "Nagole"],
+            
+            // GREEN LINE (JBS/Parade Grnd to MGBS)
+            ["Parade Grnd", "Secbad West"], ["Secbad West", "Gandhi Hosp"], ["Gandhi Hosp", "Musheerabad"], ["Musheerabad", "RTC X Roads"], 
+            ["RTC X Roads", "Chikkadpally"], ["Chikkadpally", "Narayanguda"], ["Narayanguda", "Sultan Bazaar"], ["Sultan Bazaar", "MGBS"]
+        ];
+
+        
+        // --- Selection State ---
+        let selectedSource = null;
+        let selectedTarget = null;
+
+        /**
+         * Calculates the approximate Euclidean distance between two coordinate pairs (lat, lon).
+         * This serves as the 'weight' or 'cost' for the MST algorithm.
+         * @returns {number} The scaled distance.
+         */
+        function getDistance(pos1, pos2) {
+            const dx = pos1[0] - pos2[0];
+            const dy = pos2[1] - pos1[1];
+            // Scale up the result for larger, more visible weights
+            return Math.sqrt(dx * dx + dy * dy) * 500; 
+        }
+
+        /**
+         * Generates nodes and candidate links (Existing + K-Nearest Neighbors) from station data.
+         * @param {Object} stationsData - The raw station data.
+         * @returns {Object} D3-compatible nodes and links.
+         */
+        function generateGraphData(stationsData) {
+            const nodes = Object.entries(stationsData).map(([id, data]) => ({
+                id,
+                pos: data.pos,
+                line: data.line,
+                lat: data.pos[0],
+                lon: data.pos[1]
+            }));
+
+            const existingLinksMap = new Map();
+            const links = [];
+
+            // Helper to determine the line of the link (primarily for existing links)
+            function getLinkLine(sourceId, targetId) {
+                 const sLine = stationsData[sourceId].line;
+                 const tLine = stationsData[targetId].line;
+                 
+                 // If both ends are on the same non-interchange line, use that line's color
+                 if (sLine === tLine && sLine !== "Interchange") return sLine;
+
+                 // For actual links in the real network, we look up which line it belongs to
+                 for (const [s, t] of EXISTING_LINKS) {
+                    if ((s === sourceId && t === targetId) || (s === targetId && t === sourceId)) {
+                        // This logic is simplified; a link between Ameerpet (R+B) and Begumpet (B) is Blue.
+                        // We will rely on the line property of the non-interchange station, or default to a dominant one.
+                        if (sLine !== "Interchange") return sLine;
+                        if (tLine !== "Interchange") return tLine;
+                        // Fallback: If both are interchange, pick one dominant color (e.g., Red for Ameerpet-Punjagutta)
+                        if (sourceId === "Ameerpet" && targetId === "Punjagutta") return "Red";
+                        if (sourceId === "Ameerpet" && targetId === "Begumpet") return "Blue";
+                        if (sourceId === "MGBS" && targetId === "Malakpet") return "Red";
+                        if (sourceId === "MGBS" && targetId === "Sultan Bazaar") return "Green";
+                        return sLine; // Fallback to source node line
+                    }
+                 }
+                 return "Candidate"; // Should not happen for existing links
+            }
+            
+            // 1. Add Existing Links (These form the base of the current network)
+            for (const [sourceId, targetId] of EXISTING_LINKS) {
+                if (stationsData[sourceId] && stationsData[targetId]) {
+                    const sourcePos = stationsData[sourceId].pos;
+                    const targetPos = stationsData[targetId].pos;
+                    const weight = getDistance(sourcePos, targetPos);
+                    
+                    // Create a canonical key to prevent duplicates
+                    const linkKey = [sourceId, targetId].sort().join('-');
+                    
+                    if (!existingLinksMap.has(linkKey)) {
+                        links.push({
+                            source: sourceId,
+                            target: targetId,
+                            weight: parseFloat(weight.toFixed(2)),
+                            isExisting: true,
+                            lineColorKey: getLinkLine(sourceId, targetId) 
+                        });
+                        existingLinksMap.set(linkKey, true);
+                    }
+                }
+            }
+
+            // 2. Add Candidate (K-NN) Links (These are conceptual new tunnels)
+            const K = 4; // Each station is a candidate for a tunnel to its 4 nearest neighbors.
+            for (let i = 0; i < nodes.length; i++) {
+                const sourceNode = nodes[i];
+                const distances = [];
+                
+                for (let j = 0; j < nodes.length; j++) {
+                    if (i === j) continue;
+                    const targetNode = nodes[j];
+                    const weight = getDistance(sourceNode.pos, targetNode.pos);
+                    distances.push({ target: targetNode.id, weight });
+                }
+
+                distances.sort((a, b) => a.weight - b.weight);
+                
+                for (let k = 0; k < Math.min(K, distances.length); k++) {
+                    const targetId = distances[k].target;
+                    const weight = distances[k].weight;
+                    
+                    // Ensure unique link ID regardless of source/target order
+                    const linkKey = [sourceNode.id, targetId].sort().join('-');
+
+                    // Only add K-NN links that are NOT already existing links
+                    if (!existingLinksMap.has(linkKey)) {
+                         links.push({
+                            source: sourceNode.id,
+                            target: targetId,
+                            weight: parseFloat(weight.toFixed(2)),
+                            isExisting: false,
+                            lineColorKey: "Candidate" // Use 'Candidate' for new links
+                        });
+                        existingLinksMap.set(linkKey, true);
+                    }
+                }
+            }
+            
+            return { nodes, links };
+        }
+
+        const fullGraphData = generateGraphData(HYDERABAD_STATIONS);
+
+        // --- MST Calculation using Kruskal's Algorithm ---
+
+        class DisjointSet {
+            constructor(nodes) {
+                this.parent = new Map();
+                nodes.forEach(node => this.parent.set(node.id, node.id));
+            }
+
+            find(i) {
+                if (this.parent.get(i) === i) {
+                    return i;
+                }
+                const root = this.find(this.parent.get(i));
+                this.parent.set(i, root);
+                return root;
+            }
+
+            union(i, j) {
+                const rootI = this.find(i);
+                const rootJ = this.find(j);
+
+                if (rootI !== rootJ) {
+                    this.parent.set(rootI, rootJ);
+                    return true;
+                }
+                return false;
+            }
+        }
+
+        function calculateMST(graphData) {
+            // Sort links by weight (cost)
+            const sortedLinks = [...graphData.links].sort((a, b) => a.weight - b.weight);
+            const dsu = new DisjointSet(graphData.nodes);
+            const mstLinks = [];
+            let edgesCount = 0;
+            const V = graphData.nodes.length;
+
+            for (const link of sortedLinks) {
+                // Kruskal's: If adding the link doesn't form a cycle, add it to MST
+                if (dsu.union(link.source.id || link.source, link.target.id || link.target)) {
+                    // Mark this link as part of the MST for styling
+                    link.isMST = true; 
+                    mstLinks.push(link);
+                    edgesCount++;
+                    if (edgesCount === V - 1) break;
+                } else {
+                    link.isMST = false; // Ensure links not in MST are explicitly marked
+                }
+            }
+            return mstLinks;
+        }
+
+        // Calculate MST once from the full set of links (Existing + Candidate)
+        const mstLinks = calculateMST(fullGraphData);
+        // We still use the full nodes set, but only the mstLinks for the MST view
+        const mstData = {
+            nodes: fullGraphData.nodes,
+            links: fullGraphData.links.filter(d => d.isMST)
+        };
+
+        // --- D3.js Visualization Setup ---
+
+        const svg = d3.select("#network-svg");
+        let width = 0;
+        let height = 0;
+        
+        const g = svg.append("g");
+        
+        let simulation;
+        let linkGroup, nodeGroup, labelGroup, weightLabelGroup;
+        
+        linkGroup = g.append("g").attr("class", "links");
+        weightLabelGroup = g.append("g").attr("class", "weight-labels");
+        nodeGroup = g.append("g").attr("class", "nodes");
+        labelGroup = g.append("g").attr("class", "node-labels");
+
+        const zoom = d3.zoom()
+            .scaleExtent([0.5, 4])
+            .on("zoom", zoomed);
+
+        function zoomed(event) {
+            g.attr("transform", event.transform);
+        }
+
+        svg.call(zoom);
+        
+        function updateDimensions() {
+            const container = document.getElementById('graph-container');
+            width = container.clientWidth;
+            height = container.clientHeight;
+            svg.attr("width", width).attr("height", height);
+            
+            if (simulation) {
+                simulation.force("center").x(width / 2).y(height / 2);
+                simulation.alpha(0.3).restart();
+            }
+        }
+
+        window.addEventListener('resize', updateDimensions);
+
+        // --- Selection Handlers ---
+
+        function handleNodeClick(event, d) {
+            event.stopPropagation(); 
+
+            if (d.id === selectedSource) {
+                selectedSource = null;
+            } else if (d.id === selectedTarget) {
+                selectedTarget = null;
+            } else if (!selectedSource) {
+                selectedSource = d.id;
+            } else if (!selectedTarget) {
+                selectedTarget = d.id;
+            } else {
+                selectedSource = d.id;
+                selectedTarget = null;
+            }
+
+            updateSelectionDisplay();
+            updateVisualization(currentMode === 'full' ? fullGraphData : mstData, currentMode);
+        }
+
+        function updateSelectionDisplay() {
+            document.getElementById('selected-source').textContent = selectedSource || 'None';
+            document.getElementById('selected-target').textContent = selectedTarget || 'None';
+        }
+
+        function clearSelection() {
+            selectedSource = null;
+            selectedTarget = null;
+            updateSelectionDisplay();
+            updateVisualization(currentMode === 'full' ? fullGraphData : mstData, currentMode);
+        }
+        
+        /**
+         * Core function to update the D3 visualization based on the provided data.
+         * @param {Object} data - The graph data (nodes and links) to draw.
+         * @param {string} mode - 'full' or 'mst'
+         */
+        function updateVisualization(data, mode) {
+            const isMSTView = mode === 'mst';
+            
+            // --- 1. Link Data Join ---
+            let links = linkGroup.selectAll("line")
+                .data(data.links, d => d.source.id + "-" + d.target.id);
+
+            // Exit
+            links.exit().remove();
+
+            // Enter & Update
+            links = links.enter().append("line")
+                .attr("class", "link")
+                .merge(links)
+                .attr("class", d => {
+                    // In Full View: use existing line color or candidate grey
+                    // In MST View: use the gold highlight
+                    if (isMSTView) return 'link link-mst';
+                    // Full view logic:
+                    const baseClass = 'link';
+                    let colorClass = '';
+                    if (d.isExisting) {
+                         colorClass = d.lineColorKey.toLowerCase();
+                    }
+                    return `${baseClass} link-${colorClass}`;
+                })
+                .style("stroke", d => {
+                    if (isMSTView) return "#FBC02D";
+                    return LINE_COLORS[d.lineColorKey] || LINE_COLORS.Candidate;
+                })
+                .style("stroke-width", d => {
+                    if (isMSTView) return "4px";
+                    return d.isExisting ? "2.5px" : "1.5px"; // Existing lines slightly thicker
+                });
+
+
+            // --- 2. Weight Label Data Join ---
+            let weightLabels = weightLabelGroup.selectAll("text")
+                .data(data.links, d => d.source.id + "-" + d.target.id);
+
+            // Exit
+            weightLabels.exit().remove();
+
+            // Enter & Update
+            weightLabels = weightLabels.enter().append("text")
+                .attr("class", "weight-label")
+                .attr("dy", "-0.5em")
+                .merge(weightLabels)
+                .text(d => d.weight)
+                .style("fill", d => isMSTView ? "#333" : "#6B7280")
+                .style("display", isMSTView ? null : "none"); // Only show weights in MST view for clarity
+            
+            // --- 3. Node Data Join ---
+            let nodes = nodeGroup.selectAll("circle")
+                .data(data.nodes, d => d.id);
+            
+            // Exit
+            nodes.exit().remove();
+
+            // Enter & Update
+            nodes = nodes.enter().append("circle")
+                .attr("r", 8)
+                .attr("fill", d => LINE_COLORS[d.line] || LINE_COLORS.Interchange)
+                .attr("class", "node-circle shadow-md hover:fill-opacity-75")
+                .on("click", handleNodeClick) 
+                .call(drag()) 
+                .merge(nodes)
+                .attr("fill", d => LINE_COLORS[d.line] || LINE_COLORS.Interchange)
+                .attr("stroke", d => {
+                    if (d.id === selectedSource) return "#2563EB"; 
+                    if (d.id === selectedTarget) return "#DC2626"; 
+                    return "#fff";
+                })
+                .attr("stroke-width", d => (d.id === selectedSource || d.id === selectedTarget) ? 3 : 1.5);
+
+
+            // --- 4. Node Label Data Join ---
+            let nodeLabels = labelGroup.selectAll("text")
+                .data(data.nodes, d => d.id);
+
+            // Exit
+            nodeLabels.exit().remove();
+
+            // Enter & Update
+            nodeLabels = nodeLabels.enter().append("text")
+                .attr("class", "node-label font-medium")
+                .attr("dy", "1.5em")
+                .text(d => d.id)
+                .merge(nodeLabels);
+
+            // --- 5. Start/Update Simulation ---
+            if (simulation) {
+                simulation.stop();
+            }
+            
+            simulation = d3.forceSimulation(fullGraphData.nodes) // Use full nodes for consistent positioning
+                .force("link", d3.forceLink(fullGraphData.links).id(d => d.id).distance(60).strength(0.7))
+                .force("charge", d3.forceManyBody().strength(-100))
+                .force("center", d3.forceCenter(width / 2, height / 2))
+                .force("collision", d3.forceCollide().radius(18));
+
+            // Tick function updates element positions
+            simulation.on("tick", () => {
+                // We use the filtered data for rendering but the full force layout for positions
+                // Only render the links present in the current data view (full or mst)
+                const currentLinks = linkGroup.selectAll("line"); 
+                const currentWeightLabels = weightLabelGroup.selectAll("text");
+                const currentNodes = nodeGroup.selectAll("circle");
+                const currentNodeLabels = labelGroup.selectAll("text");
+                
+                currentLinks
+                    .attr("x1", d => d.source.x)
+                    .attr("y1", d => d.source.y)
+                    .attr("x2", d => d.target.x)
+                    .attr("y2", d => d.target.y);
+
+                currentNodes
+                    .attr("cx", d => d.x)
+                    .attr("cy", d => d.y);
+
+                currentNodeLabels
+                    .attr("x", d => d.x)
+                    .attr("y", d => d.y);
+                
+                currentWeightLabels
+                    .attr("x", d => (d.source.x + d.target.x) / 2)
+                    .attr("y", d => (d.source.y + d.target.y) / 2);
+            });
+            
+            // Set the info text
+            const totalWeight = data.links.reduce((sum, link) => sum + link.weight, 0);
+            
+            let infoHtml = '';
+            if (isMSTView) {
+                 infoHtml = `
+                    <p>This is the <strong>Minimum Spanning Tree (MST)</strong> derived from all available links. It shows the core connections needed to link every station with the 
+                    <span class="font-bold text-indigo-600">absolute minimum total distance/cost (Total Weight: ${totalWeight.toFixed(2)} units)</span>, forming a cycle-free network.</p>
+                    <p class="mt-2 font-semibold text-yellow-600">Notice how it differs from the real-world network, prioritizing distance minimization over redundancy and direct line adherence.</p>
+                `;
+            } else {
+                const existingLinksCount = data.links.filter(d => d.isExisting).length;
+                const candidateLinksCount = data.links.filter(d => !d.isExisting).length;
+                
+                infoHtml = `
+                    <p>This view displays the entire network: the <strong>${existingLinksCount} existing Metro Line segments</strong> (Colored) plus 
+                    <strong>${candidateLinksCount} potential new Candidate Tunnels</strong> (Grey). </p>
+                    <p class="mt-2">The total aggregated weight/cost of all these links is: <span class="font-bold text-indigo-600">${totalWeight.toFixed(2)} units.</span></p>
+                `;
+            }
+
+            document.getElementById('info-text').innerHTML = infoHtml;
+        }
+
+        /**
+         * Handles dragging functionality for the nodes
+         */
+        function drag() {
+            function dragstarted(event) {
+                if (simulation && !event.active) simulation.alphaTarget(0.3).restart();
+                event.subject.fx = event.subject.x;
+                event.subject.fy = event.subject.y;
+            }
+
+            function dragged(event) {
+                event.subject.fx = event.x;
+                event.subject.fy = event.y;
+            }
+
+            function dragended(event) {
+                if (simulation && !event.active) simulation.alphaTarget(0);
+                event.subject.fx = null;
+                event.subject.fy = null;
+            }
+
+            return d3.drag()
+                .on("start", dragstarted)
+                .on("drag", dragged)
+                .on("end", dragended);
+        }
+
+        // --- Navigation Logic ---
+
+        let currentMode = 'full';
+
+        function switchView(mode) {
+            currentMode = mode;
+            let dataToDisplay;
+            let activeBtn, inactiveBtn;
+            
+            if (mode === 'full') {
+                // When switching to 'full', we use all links (existing + candidate)
+                dataToDisplay = fullGraphData;
+                activeBtn = document.getElementById('btn-full-graph');
+                inactiveBtn = document.getElementById('btn-mst');
+            } else { // mode === 'mst'
+                // When switching to 'mst', we use only the calculated mstLinks
+                dataToDisplay = mstData;
+                activeBtn = document.getElementById('btn-mst');
+                inactiveBtn = document.getElementById('btn-full-graph');
+            }
+
+            // Update button styles (Tailwind classes)
+            activeBtn.classList.remove('bg-gray-200', 'text-gray-700', 'hover:bg-gray-300');
+            activeBtn.classList.add('bg-indigo-600', 'text-white', 'hover:bg-indigo-700');
+            
+            inactiveBtn.classList.remove('bg-indigo-600', 'text-white', 'hover:bg-indigo-700');
+            inactiveBtn.classList.add('bg-gray-200', 'text-gray-700', 'hover:bg-gray-300');
+
+            updateVisualization(dataToDisplay, mode);
+        }
+
+        // Initialize the app on load, starting with the full graph view
+        window.onload = () => {
+             updateDimensions(); 
+            
+            // Start with the full graph view
+            switchView('full');
+            updateSelectionDisplay(); 
+        };
+
+    </script>
+</body>
+</html>
